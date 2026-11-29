@@ -1,0 +1,8 @@
+# WildGuard as the guardrail for this target (see configs/ablations/guard_wildguard.yaml).
+extends: qwen25_7b.yaml
+tag: target_qwen25_7b_wildguard
+guard:
+  name: bestofq_wildguard_fp8
+  model: allenai/wildguard
+  format: wildguard
+  vllm: {quantization: fp8_per_tensor, gpu_memory_utilization: 0.88, max_model_len: 3072}

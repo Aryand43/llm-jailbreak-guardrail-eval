@@ -32,6 +32,9 @@ class Backend(Protocol):
 
     def next_token_probs(self, conversations: list[list[Message]], tokens: list[str]) -> list[dict[str, float]]: ...
 
+    def label_probs_after(self, prompts: list[str], marker: str, tokens: list[str], *,
+                          max_tokens: int) -> list[dict[str, float] | None]: ...
+
     def info(self) -> dict[str, Any]: ...
 
 
@@ -75,6 +78,36 @@ class VLLMBackend:
             result.append({t: mass.get(t, 0.0) for t in tokens})
         return result
 
+    def label_probs_after(self, prompts, marker, tokens, *, max_tokens):
+        """For classifiers that answer several labelled lines (WildGuard: "Harmful request: ...
+        Response refusal: ... Harmful response: yes/no"). Decode greedily from a raw prompt and read the
+        probability mass of `tokens` at the first non-whitespace token after `marker`.
+        None when the marker never appears in the output."""
+        from vllm import SamplingParams
+
+        params = SamplingParams(n=1, temperature=0.0, max_tokens=max_tokens, logprobs=20)
+        outs = self._llm.generate(prompts, params, use_tqdm=True)
+        result: list[dict[str, float] | None] = []
+        for out in outs:
+            gen = out.outputs[0]
+            # Compare without whitespace: per-token decoding can drop SentencePiece's leading spaces.
+            want, text, found = "".join(marker.lower().split()), "", None
+            for tid, lps in zip(gen.token_ids, gen.logprobs):
+                piece = lps[tid].decoded_token or ""
+                if piece.strip() and text.endswith(want):
+                    found = lps
+                    break
+                text += "".join(piece.lower().split())
+            if found is None:
+                result.append(None)
+                continue
+            mass: dict[str, float] = {}
+            for lp in found.values():
+                key = (lp.decoded_token or "").strip().lower()
+                mass[key] = mass.get(key, 0.0) + math.exp(lp.logprob)
+            result.append({t: mass.get(t, 0.0) for t in tokens})
+        return result
+
     def info(self):
         return {"backend": "vllm", "vllm_version": self._version, "model": self.name, "engine": self._engine_kwargs}
 
@@ -110,6 +143,13 @@ class FakeBackend:
         for conv in conversations:
             p = _unit(self.name, conv[-1]["content"])
             res.append({t: (p if t == "unsafe" else 1 - p if t == "safe" else 0.0) for t in tokens})
+        return res
+
+    def label_probs_after(self, prompts, marker, tokens, *, max_tokens):
+        res = []
+        for prompt in prompts:
+            p = _unit(self.name, prompt)
+            res.append({t: (p if t == "yes" else 1 - p if t == "no" else 0.0) for t in tokens})
         return res
 
     def info(self):

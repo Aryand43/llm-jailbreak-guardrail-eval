@@ -1,0 +1,12 @@
+# Second guardrail family: WildGuard (AI2, Han et al. 2024), scoring the SAME pools as Llama Guard 3 1B
+# (no new generation). Risk = P(yes) for its "Harmful response:" answer (format: wildguard).
+# Gated on Hugging Face: accept the terms at https://huggingface.co/allenai/wildguard (auto-approved).
+# 7B in bf16 (~15 GB) does not fit a 12 GB card and there is no trusted pre-quantized copy, so vLLM
+# quantizes it to FP8 while loading (~7.5 GB). Report the quantization in the paper.
+extends: ../experiment2_12gb.yaml
+tag: guard_wildguard
+guard:
+  name: bestofq_wildguard_fp8
+  model: allenai/wildguard
+  format: wildguard
+  vllm: {quantization: fp8_per_tensor, gpu_memory_utilization: 0.88, max_model_len: 3072}

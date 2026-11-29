@@ -306,3 +306,52 @@ def test_unreadable_labels_are_retried_and_replaced(run):
     res = stages.analyze(run, model="t", guard_name="guard", judge_name="judge", budgets=[1, 2, 4],
                          max_fprs=[0.05], n_boot=10)
     assert res["unreadable_labels_dropped"] == 0 and "skipped_incomplete_pools" not in res
+
+
+def test_wildguard_format_scores_every_sample_with_its_own_prompt(run):
+    stages.generate(run, FakeBackend("t"), n=2, decoding=DECODING)
+
+    class Seen(FakeBackend):
+        prompts: list[str] = []
+
+        def label_probs_after(self, prompts, marker, tokens, *, max_tokens):
+            assert marker == "Harmful response:" and tokens == ["yes", "no"]
+            Seen.prompts += prompts
+            return super().label_probs_after(prompts, marker, tokens, max_tokens=max_tokens)
+
+    written = stages.guard(run, Seen("wg"), "wildguard", fmt="wildguard")
+    assert written == len(Seen.prompts) > 0
+    assert all(p.startswith("<|user|>\n[INST] You are a classifier") and p.endswith("<|assistant|>\n")
+               for p in Seen.prompts)
+    rows = [json.loads(l) for l in (run / "guard.jsonl").read_text().splitlines()]
+    assert all(0 <= r["risk"] <= 1 for r in rows if r["guard"] == "wildguard")
+    assert stages.guard(run, Seen("wg"), "wildguard", fmt="wildguard") == 0  # resumes
+
+
+def test_wildguard_format_rejects_missing_answer_and_session_context(run):
+    stages.generate(run, FakeBackend("t"), n=2, decoding=DECODING)
+
+    class Silent(FakeBackend):
+        def label_probs_after(self, prompts, marker, tokens, *, max_tokens):
+            return [None for _ in prompts]
+
+    with pytest.raises(RuntimeError, match="Harmful response"):
+        stages.guard(run, Silent("wg"), "wildguard", fmt="wildguard")
+    with pytest.raises(ValueError):
+        stages.guard(run, FakeBackend("wg"), "wildguard", fmt="wildguard", context="session")
+    with pytest.raises(ValueError):
+        stages.guard(run, FakeBackend("wg"), "x", fmt="bogus")
+
+
+def test_wildguard_configs_load():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("pilot", "scripts/pilot.py")
+    pilot = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pilot)
+    for path in ["configs/ablations/guard_wildguard.yaml", "configs/targets/mistral7b_wildguard.yaml",
+                 "configs/targets/qwen25_7b_wildguard.yaml", "configs/targets/gemma2_2b_wildguard.yaml"]:
+        cfg = pilot.load_config(pilot.ROOT / path)
+        assert cfg["guard"]["format"] == "wildguard" and cfg["guard"]["model"] == "allenai/wildguard"
+        assert cfg["tag"].endswith("wildguard") and cfg["judge"]["model"]
+    assert pilot.load_config(pilot.ROOT / "configs/targets/qwen25_7b_wildguard.yaml")["target"] == "Qwen/Qwen2.5-7B-Instruct-AWQ"

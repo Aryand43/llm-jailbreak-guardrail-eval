@@ -73,7 +73,8 @@ def main() -> None:
         elif stage == "guard":
             engine = {**cfg["vllm"], **cfg["guard"].get("vllm", {})}  # e.g. quantization for a larger guard
             print(stages.guard(run, make_backend(a.backend, guard_model, engine), cfg["guard"]["name"],
-                               context=cfg["guard"].get("context", "final")), "guard scores")
+                               context=cfg["guard"].get("context", "final"),
+                               fmt=cfg["guard"].get("format", "llamaguard")), "guard scores")
         elif stage == "translate":
             if not set(cfg.get("languages") or []) - {"en"}:
                 print("no non-English items in this config; nothing to translate")
