@@ -13,3 +13,5 @@ data/annotations/worksheets/
 # Local drafts retain legacy uncertainty and source-derived text; share deliberately after review.
 data/annotations/drafts/
 data/annotations/history/
+# human label sheets hold harmful text; never commit
+labelling/
